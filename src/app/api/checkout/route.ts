@@ -32,11 +32,13 @@ export async function POST(req: Request) {
   let pr;
   try {
     pr = await createPaymentRequest({
-      amount: (total / 100).toFixed(2), currency: "SGD", email, name,
-      purpose: `Ace Asia Pet Care order ${ref}`, reference_number: ref,
+      amount: (total / 100).toFixed(2), currency: "SGD", email, name, phone,
+      // Customer details also go into HitPay, so every paid order shows them even if an email fails.
+      purpose: `Order ${ref} | ${name} | ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
       redirect_url: `${origin}/checkout/result`,
     });
-  } catch {
+  } catch (e) {
+    console.error("checkout: hitpay failed", ref, String(e));
     return NextResponse.json({ error: "We couldn't start the payment. Please try again." }, { status: 502 });
   }
 
@@ -47,7 +49,8 @@ export async function POST(req: Request) {
 <p><b>Customer:</b> ${esc(name)}<br><b>Email:</b> ${esc(email)}<br><b>Phone:</b> ${esc(phone)}<br><b>Address:</b> ${esc(address)}${unit ? `, ${esc(unit)}` : ""}, Singapore ${esc(postal)}<br><b>Notes:</b> ${esc(notes || "-")}</p>
 <table cellpadding="6" border="1" style="border-collapse:collapse"><tr><th>Item</th><th>Qty</th><th>Amount</th></tr>${rows}</table>
 <p>Subtotal ${formatPrice(subtotal)} · Delivery ${delivery ? formatPrice(delivery) : "Free"} · <b>Total ${formatPrice(total)}</b></p><p>HitPay payment ID: ${esc(pr.id)}</p>`,
-  }).catch(() => null);
+  }).catch((e) => console.error("checkout: shop email FAILED", ref, String(e)));
+  console.log("checkout: order started", ref, formatPrice(total));
 
   return NextResponse.json({ url: pr.url });
 }
