@@ -2,13 +2,20 @@
 import { NextResponse } from "next/server";
 import { formatPrice } from "@/lib/catalogue";
 import { SHOP_EMAIL, esc, sendEmail } from "@/lib/email";
-import { getPaymentRequest, validSignature } from "@/lib/hitpay";
+import { getPaymentRequest, validFormHmac, validSignature } from "@/lib/hitpay";
 
 export async function POST(req: Request) {
   const raw = await req.text();
-  if (!validSignature(raw, req.headers.get("hitpay-signature"))) return NextResponse.json({ error: "bad signature" }, { status: 401 });
-  const body = JSON.parse(raw || "{}");
-  const id = String(body.payment_request?.id ?? body.payment_request_id ?? body.id ?? "");
+  let id = "";
+  if (req.headers.get("hitpay-signature")) {
+    if (!validSignature(raw, req.headers.get("hitpay-signature"))) { console.error("webhook: bad signature"); return NextResponse.json({ error: "bad signature" }, { status: 401 }); }
+    const body = JSON.parse(raw || "{}");
+    id = String(body.payment_request?.id ?? body.payment_request_id ?? body.id ?? "");
+  } else {
+    const form = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>;
+    if (!validFormHmac(form)) { console.error("webhook: bad hmac"); return NextResponse.json({ error: "bad signature" }, { status: 401 }); }
+    id = String(form.payment_request_id ?? "");
+  }
   const pr = await getPaymentRequest(id);
   if (!pr || pr.status !== "completed") return NextResponse.json({ ok: true });
   const total = formatPrice(Math.round(Number(pr.amount) * 100)), ref = esc(pr.reference_number ?? pr.id);

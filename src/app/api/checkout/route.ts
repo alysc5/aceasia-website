@@ -34,8 +34,10 @@ export async function POST(req: Request) {
     pr = await createPaymentRequest({
       amount: (total / 100).toFixed(2), currency: "SGD", email, name, phone,
       // Customer details also go into HitPay, so every paid order shows them even if an email fails.
-      purpose: `Order ${ref} | ${name} | ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
+      purpose: `Order ${ref} | Items ${formatPrice(subtotal)} + delivery ${delivery ? formatPrice(delivery) : "free"} | ${name} | ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
       redirect_url: `${origin}/checkout/result`,
+      // Without this HitPay never tells the site the order was paid (no PAID email, no customer confirmation).
+      webhook: `${origin}/api/hitpay/webhook`,
     });
   } catch (e) {
     console.error("checkout: hitpay failed", ref, String(e));

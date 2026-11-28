@@ -25,3 +25,12 @@ export function validSignature(raw: string, sig: string | null) {
   const a = Buffer.from(mine), b = Buffer.from(sig);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+// Payment-request webhooks arrive as a form: hmac = HMAC-SHA256(salt, every other field as key+value, sorted by key).
+export function validFormHmac(fields: Record<string, string>) {
+  const salt = process.env.HITPAY_SALT, given = fields.hmac;
+  if (!salt || !given) return false;
+  const msg = Object.keys(fields).filter((k) => k !== "hmac").sort().map((k) => k + fields[k]).join("");
+  const mine = Buffer.from(crypto.createHmac("sha256", salt).update(msg).digest("hex")), b = Buffer.from(given);
+  return mine.length === b.length && crypto.timingSafeEqual(mine, b);
+}
