@@ -34,7 +34,8 @@ export async function POST(req: Request) {
     pr = await createPaymentRequest({
       amount: (total / 100).toFixed(2), currency: "SGD", email, name, phone,
       // Customer details also go into HitPay, so every paid order shows them even if an email fails.
-      purpose: `Order ${ref} | Items ${formatPrice(subtotal)} + delivery ${delivery ? formatPrice(delivery) : "free"} | ${name} | ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
+      // Itemised order + customer details, so HitPay shows everything needed to pack and deliver (HitPay limit 255 characters).
+      purpose: `${ref} | ${lines.map(({ p, qty }) => `${qty}x ${p.id}`).join(", ")} | items ${formatPrice(subtotal)} + delivery ${delivery ? formatPrice(delivery) : "free"} | ${name} ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
       redirect_url: `${origin}/checkout/result`,
       // Without this HitPay never tells the site the order was paid (no PAID email, no customer confirmation).
       webhook: `${origin}/api/hitpay/webhook`,
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "We couldn't start the payment. Please try again." }, { status: 502 });
   }
 
-  const rows = lines.map(({ p, qty }) => `<tr><td>${esc(niceName(p.name))}</td><td>${qty}</td><td>${formatPrice(p.priceCents! * qty)}</td></tr>`).join("");
+  const rows = lines.map(({ p, qty }) => `<tr><td>${esc(niceName(p.name))}<br><small>Stock sheet id: ${esc(p.id)}</small></td><td>${qty}</td><td>${formatPrice(p.priceCents! * qty)}</td></tr>`).join("");
   await sendEmail({
     to: [SHOP_EMAIL], reply_to: email, subject: `[Order ${ref}] Awaiting payment: ${formatPrice(total)}`,
     html: `<p><b>Order ${ref}</b> was started. A second email follows once HitPay confirms payment.</p>
