@@ -4,6 +4,7 @@ import { PRODUCTS, deliveryFor, formatPrice, niceName } from "@/lib/catalogue";
 import { SHOP_EMAIL, esc, sendEmail } from "@/lib/email";
 import { createPaymentRequest } from "@/lib/hitpay";
 import { getOutOfStock } from "@/lib/stock";
+import { discountCents, findPromo } from "@/lib/promo";
 
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
 
@@ -25,7 +26,11 @@ export async function POST(req: Request) {
   if (lines.length < (Array.isArray(b.lines) ? b.lines.length : 0)) return NextResponse.json({ error: "Sorry, something in your bag just went out of stock. Please check your bag." }, { status: 409 });
 
   const subtotal = lines.reduce((s, { p, qty }) => s + p.priceCents! * qty, 0);
-  const delivery = deliveryFor(subtotal), total = subtotal + delivery;
+  const rawCode = clean(b.code, 30);
+  const promo = rawCode ? findPromo(rawCode) : null;
+  if (rawCode && !promo) return NextResponse.json({ error: "That discount code isn't valid or has ended." }, { status: 400 });
+  const discount = promo ? discountCents(subtotal, promo.percent) : 0;
+  const delivery = deliveryFor(subtotal), total = subtotal - discount + delivery;
   const ref = `AA-${Date.now().toString(36).toUpperCase()}`;
   const origin = new URL(req.url).origin;
 
@@ -35,7 +40,7 @@ export async function POST(req: Request) {
       amount: (total / 100).toFixed(2), currency: "SGD", email, name, phone,
       // Customer details also go into HitPay, so every paid order shows them even if an email fails.
       // Itemised order + customer details, so HitPay shows everything needed to pack and deliver (HitPay limit 255 characters).
-      purpose: `${ref} | ${lines.map(({ p, qty }) => `${qty}x ${p.id}`).join(", ")} | items ${formatPrice(subtotal)} + delivery ${delivery ? formatPrice(delivery) : "free"} | ${name} ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
+      purpose: `${ref} | ${lines.map(({ p, qty }) => `${qty}x ${p.id}`).join(", ")} | items ${formatPrice(subtotal)}${promo ? ` - ${promo.code} ${formatPrice(discount)}` : ""} + delivery ${delivery ? formatPrice(delivery) : "free"} | ${name} ${phone} | ${address}${unit ? " " + unit : ""} S${postal}`.slice(0, 255), reference_number: ref,
       redirect_url: `${origin}/checkout/result`,
       // Without this HitPay never tells the site the order was paid (no PAID email, no customer confirmation).
       webhook: `${origin}/api/hitpay/webhook`,
@@ -51,7 +56,7 @@ export async function POST(req: Request) {
     html: `<p><b>Order ${ref}</b> was started. A second email follows once HitPay confirms payment.</p>
 <p><b>Customer:</b> ${esc(name)}<br><b>Email:</b> ${esc(email)}<br><b>Phone:</b> ${esc(phone)}<br><b>Address:</b> ${esc(address)}${unit ? `, ${esc(unit)}` : ""}, Singapore ${esc(postal)}<br><b>Notes:</b> ${esc(notes || "-")}</p>
 <table cellpadding="6" border="1" style="border-collapse:collapse"><tr><th>Item</th><th>Qty</th><th>Amount</th></tr>${rows}</table>
-<p>Subtotal ${formatPrice(subtotal)} · Delivery ${delivery ? formatPrice(delivery) : "Free"} · <b>Total ${formatPrice(total)}</b></p><p>HitPay payment ID: ${esc(pr.id)}</p>`,
+<p>Subtotal ${formatPrice(subtotal)}${promo ? ` · Code ${esc(promo.code)} (${promo.percent}% off) -${formatPrice(discount)}` : ""} · Delivery ${delivery ? formatPrice(delivery) : "Free"} · <b>Total ${formatPrice(total)}</b></p><p>HitPay payment ID: ${esc(pr.id)}</p>`,
   }).catch((e) => console.error("checkout: shop email FAILED", ref, String(e)));
   console.log("checkout: order started", ref, formatPrice(total));
 
